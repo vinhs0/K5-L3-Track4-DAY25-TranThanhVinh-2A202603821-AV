@@ -79,3 +79,89 @@ Thảo luận diffusion planner: planner học từ dữ liệu vẫn xuất ra 
 ## Ghi nhận hỗ trợ
 
 Tôi dùng Claude (Claude Code của Anthropic) để viết code các TODO trong `av_lab/solution.py`, chạy các thí nghiệm và soạn nháp báo cáo này, theo README, RUBRIC, RULES và READING.md của lab. Mọi số trong báo cáo lấy từ `results.json` và `results/*.csv` do code nộp sinh ra; các phép tính tay ghi công thức ở trên. Tôi cần tự đọc và giải thích được toàn bộ code khi bảo vệ miệng. Không dùng tài liệu hoặc bạn học khác.
+
+# Nhánh phụ: Robot
+
+- Họ tên: TranThanhVinh
+- MSSV: 2A202603821
+- Repo: https://github.com/vinhs0/K5-L3-Track4-DAY25-TranThanhVinh-2A202603821-AV
+
+Số đo lấy từ `src/robot/results.json` và `src/robot/results/*.csv` (`matrix.csv`, `phase.csv`, `runs.csv`), sinh bởi `python run_all.py` với `--mssv 2A202603821`. Mọi kết quả là mô phỏng numpy 2D của lab (robot vi sai tròn bán kính 0,2 m, 20 Hz, không trượt bánh, không động lực học), không suy ra cho robot thật. Cả hai thí nghiệm dùng `v_ref` = 0,6 m/s. Mục này không tính bonus của nhánh Robot.
+
+## 0. Dự đoán so với kết quả
+
+| TN | Dự đoán (chép từ `results.json`) | Kết quả đo | Đúng / sai | Vì sao |
+|---|---|---|---|---|
+| A | "Cặp A* + làm mượt với `l_d` 0,6 m thắng (tới đích 5/5, thời gian TB ngắn nhất) vì đường làm mượt ngắn hơn và ít góc 45 độ; `l_d` 0,3 m chậm vì bẻ lái gắt ở mỗi ô. Các cặp va chạm tập trung ở `l_d` 1,0 m vì pure pursuit nhắm điểm xa nên cắt góc; đường RRT* thô dễ va chạm hơn A*." | Cặp chọn trên tuning: A* + làm mượt, `l_d` = 0,3 m (5/5 tuning, 13,81 s). Trên eval: 5/5, 11,33 s. Va chạm tập trung ở `l_d` = 1,0 m (3/5, 3/5, 2/5, 1/5 va chạm với A*, A* + làm mượt, RRT* + làm mượt, RRT*). | Đúng một phần | Đúng: va chạm tập trung ở `l_d` = 1,0 m và cơ chế cắt góc. Sai: `l_d` thắng là 0,3 m chứ không phải 0,6 m, và RRT* thô (`l_d` = 1,0 m: 4/5) lại ít va chạm hơn A* thô (2/5). Tôi đã đoán thời gian của `l_d` = 0,3 m bị chậm; thực tế ở `l_d` = 0,3 m thời gian TB còn ngắn nhất (13,81 s so với 14,22 s ở `l_d` = 0,6 m, A* + làm mượt, tuning), vì quãng đường đi ngắn hơn (CTE nhỏ) và không phải chậm lại do `ω` bị kẹp. |
+| B | "Ranh giới là đường dốc lên theo `W`: hành lang rộng hơn thì `l_d` lớn hơn vẫn tới đích. Ở góc, pure pursuit cắt vào trong khoảng c·`l_d` (c khoảng 0,4); mép robot cách tường còn `W`/2 − 0,2 m nên va chạm khi c·`l_d` > `W`/2 − 0,2, tức `l_d` > khoảng 1,25`W` − 0,5 (`W` = 0,6: `l_d` 0,2–0,4 qua; `W` = 1,0: 0,6–0,8; `W` = 1,6: gần như mọi `l_d` đến 1,4 qua). `l_d` chọn tăng theo `W`." | Ranh giới là đường dốc lên: ô cuối cùng 5/5 ở mỗi `W` có `l_d` = 0,4 / 0,6 / 0,8 / 1,0 / 1,2 / ≥ 1,4 m cho `W` = 0,6 / 0,8 / 1,0 / 1,2 / 1,4 / 1,6 m (tức `l_d` ≲ `W` − 0,2). `l_d` chọn: 0,4 / 0,6 / 0,8 / 1,0 / 1,2 / 1,2 m. Eval 5/5 ở cả 6 bề rộng. | Đúng về hình dạng và chiều tăng, lệch về độ lớn | Dạng dốc lên đúng. Công thức dự đoán 1,25`W` − 0,5 cho `l_d` ≈ 0,25 / 0,5 / 0,75 / 1,0 / 1,25 / 1,5 m, sát số đo ở `W` ≥ 0,8 (0,6 / 0,8 / 1,0 / 1,2 / 1,4 m đo được) nhưng thấp hơn ở `W` = 0,6 m (đo được 0,4 m). Giả định c ≈ 0,4 hơi lớn so với số đo (xem mục 3). Tôi cũng đoán `l_d` quá nhỏ có thể dao động ở `W` = 0,6 m: sai, `l_d` = 0,2 m tới đích 5/5 ở mọi `W`. |
+
+## 1. Tay máy và lưới chiếm chỗ
+
+- `arm`: 117/200 điểm với tới được, sai số FK lớn nhất 3,89e-16 m. Số điểm kỳ vọng theo vành khuyên `|l1 − l2| ≤ r ≤ l1 + l2` (0,1 ≤ r ≤ 0,7 m): 117 (`arm.ok` = true).
+- Điểm `(0,5; 0,2)`: r = √(0,5² + 0,2²) = √0,29 ≈ 0,5385 m, nằm trong [0,1; 0,7] nên có 2 nghiệm IK (khuỷu lên và khuỷu xuống). Theo `ik_2link`: khuỷu lên `(q1, q2)` = (0,9620; −1,4033) rad ≈ (55,12°; −80,41°); khuỷu xuống `(q1, q2)` = (−0,2010; 1,4033) rad ≈ (−11,52°; 80,41°). Hai nghiệm có `q2` đối dấu cùng độ lớn: đầu kẹp tới cùng một điểm, khuỷu nằm ở hai phía của đường nối gốc và đích. FK của cả hai nghiệm cho lại `(0,5; 0,2)`.
+- Một vật cản điểm sau khi làm phồng 0,25 m trên lưới 0,05 m: bán kính là 0,25 / 0,05 = 5 ô, nên đếm các ô lệch `(di, dj)` có `di² + dj² ≤ 25` thì được 81 ô (kiểm bằng `inflate_grid` trên một lưới có đúng một ô bị chiếm: tổng 81). Làm phồng bằng bán kính robot (0,2 m) cộng biên 0,05 m nghĩa là mọi tâm robot nằm ngoài vùng bị chiếm thì thân robot không chạm vật cản, nên planner chỉ cần coi robot như một điểm.
+
+## 2. Planner × controller (TN A)
+
+Seed tuning, `v_ref` = 0,6 m/s, 5 phòng 10 × 10 m với 10 vật cản. Mỗi ô: tới đích / va chạm (trên 5), thời gian TB của lượt tới đích (s), lấy từ `matrix.summary_tuning`.
+
+| Planner | `l_d` = 0,3 m | `l_d` = 0,6 m | `l_d` = 1,0 m | Lập kế hoạch (ms, trung vị) | Độ cong lớn nhất (1/m, trung vị) |
+|---|---|---|---|---|---|
+| A* | 5 / 0, 14,41 s | 3 / 2, 15,38 s | 2 / 3, 17,35 s | 16,7 | 14,53 |
+| A* + làm mượt | 5 / 0, 13,81 s | 5 / 0, 14,22 s | 2 / 3, 16,73 s | 26,6 | 6,28 |
+| RRT* | 5 / 0, 13,93 s | 5 / 0, 14,34 s | 4 / 1, 15,68 s | 401,9 | 9,73 |
+| RRT* + làm mượt | 5 / 0, 13,88 s | 4 / 1, 14,54 s | 3 / 2, 16,13 s | 405,3 | 10,93 |
+
+Khoảng hở nhỏ nhất (m, nhỏ nhất qua 5 phòng tuning) và CTE rms trung vị (m), cùng nguồn:
+
+| Planner | `l_d` = 0,3 m | `l_d` = 0,6 m | `l_d` = 1,0 m |
+|---|---|---|---|
+| A* | hở 0,042; CTE 0,031 | hở −0,007; CTE 0,075 | hở −0,018; CTE 0,161 |
+| A* + làm mượt | hở 0,055; CTE 0,030 | hở 0,002; CTE 0,072 | hở −0,010; CTE 0,159 |
+| RRT* | hở 0,091; CTE 0,031 | hở 0,037; CTE 0,068 | hở −0,017; CTE 0,155 |
+| RRT* + làm mượt | hở 0,073; CTE 0,031 | hở −0,001; CTE 0,075 | hở −0,010; CTE 0,159 |
+
+Khoảng hở âm nghĩa là chạm vật cản. Lượt va chạm dừng ngay tại điểm chạm, nên CTE rms của ô có va chạm tính trên đoạn đường ngắn hơn và không so sánh công bằng với ô không va chạm.
+
+- Cặp được chọn trên seed tuning (`choose`: tỉ lệ tới đích cao nhất, rồi thời gian TB nhỏ nhất, ở `v_ref` 0,6 m/s): A* + làm mượt, `l_d` = 0,3 m. Trên 5 seed eval: tới đích 5/5, thời gian TB 11,33 s, CTE rms trung vị 0,0257 m, khoảng hở nhỏ nhất 0,0559 m (`matrix.summary_eval`).
+- Trong số 4 cặp tới đích 5/5 ở `l_d` = 0,3 m (tuning), A* + làm mượt nhanh nhất (13,81 s), RRT* + làm mượt 13,88 s, RRT* 13,93 s, A* 14,41 s. Chênh giữa ba cặp đầu chỉ 0,12 s trên 5 seed, nên không đủ để nói chắc chắn hơn kém giữa chúng. Ở cùng `l_d` = 0,3 m, RRT* thô có khoảng hở nhỏ nhất lớn nhất (0,091 m) và A* thô nhỏ nhất (0,042 m).
+- Thời gian lập kế hoạch (trung vị trên 5 phòng tuning, đo bằng đồng hồ nên dao động theo máy): A* 16,7 ms, A* + làm mượt 26,6 ms, RRT* 401,9 ms, RRT* + làm mượt 405,3 ms. Ở `l_d` = 0,3 m, `n_expanded` của A* trên 5 phòng là 1867 / 3746 / 6863 / 390 / 3566 ô, còn `n_nodes` của RRT* là 990 / 959 / 1009 / 912 / 988 nút. Tỉ lệ thời gian RRT* / A* ≈ 401,9 / 16,7 ≈ 24 lần (cùng điều kiện: 5 phòng tuning, tham số planner mặc định). RRT* có số nút gần như cố định vì chạy đủ `n_iter` = 1500 lần lặp, còn A* thay đổi theo độ khó của phòng.
+- Cơ chế của các lượt va chạm (12 lượt trên 60 lượt tuning, tất cả có `min_clearance` âm từ −0,0013 đến −0,0176 m): lưới chỉ chừa biên 0,25 − 0,2 = 0,05 m giữa mép robot và vật cản. CTE rms trung vị tăng từ khoảng 0,031 m ở `l_d` = 0,3 m lên khoảng 0,16 m ở `l_d` = 1,0 m (A*, tuning), tức vượt biên 0,05 m nhiều lần; nên mọi cặp ở `l_d` = 1,0 m có va chạm (4 trên 5 lượt hoặc ít hơn tới đích; nhỏ nhất là 2/5). Đường A* thô có độ cong lớn nhất trung vị 14,53 1/m (bán kính ≈ 0,069 m); robot với `ω` ≤ 2 rad/s ở `v` = 0,6 m/s chỉ quay được với độ cong tối đa 2 / 0,6 ≈ 3,3 1/m (bán kính tối thiểu ≈ 0,30 m), nên không thể bám đúng các góc của đường thô và phải cắt góc. Làm mượt giảm độ cong lớn nhất còn 6,28 1/m cho A*, và giúp A* ở `l_d` = 0,6 m từ 3/5 lên 5/5 (A* thô va chạm 2 lượt, khoảng hở nhỏ nhất −0,007 m; A* + làm mượt 0 lượt, khoảng hở nhỏ nhất +0,002 m, sát ngưỡng). Với RRT* thì làm mượt không giúp: ở `l_d` = 0,6 m RRT* thô 5/5 nhưng RRT* + làm mượt 4/5 (khoảng hở nhỏ nhất −0,001 m), vì cắt tắt kéo đường sát mép vùng làm phồng hơn. Độ cong trung vị của RRT* + làm mượt (10,93 1/m) còn lớn hơn RRT* thô (9,73 1/m). Các nhận xét này là suy luận từ số đo trên 5 phòng, chưa kiểm riêng từng phòng.
+
+## 3. Câu hỏi mở: khoảng nhìn trước × bề rộng hành lang (TN B)
+
+Seed tuning, đường tham chiếu = tâm hành lang, `v_ref` = 0,6 m/s. Mỗi ô: số lượt tới đích trên 5 (`results/phase.csv`).
+
+| `W` (m) \ `l_d` (m) | 0,2 | 0,4 | 0,6 | 0,8 | 1,0 | 1,2 | 1,4 | `l_d` chọn | Eval |
+|---|---|---|---|---|---|---|---|---|---|
+| 0,6 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0,4 | 5/5 |
+| 0,8 | 5 | 5 | 5 | 0 | 0 | 0 | 0 | 0,6 | 5/5 |
+| 1,0 | 5 | 5 | 5 | 5 | 1 | 0 | 0 | 0,8 | 5/5 |
+| 1,2 | 5 | 5 | 5 | 5 | 5 | 2 | 0 | 1,0 | 5/5 |
+| 1,4 | 5 | 5 | 5 | 5 | 5 | 5 | 3 | 1,2 | 5/5 |
+| 1,6 | 5 | 5 | 5 | 5 | 5 | 5 | 5 | 1,2 | 5/5 |
+
+- Quan hệ gần đúng của ranh giới (đo ở `v_ref` 0,6 m/s, hành lang zig-zag 4 góc 60–110°, bám tâm hành lang): ô 5/5 có `l_d` lớn nhất là 0,4 / 0,6 / 0,8 / 1,0 / 1,2 m cho `W` = 0,6 / 0,8 / 1,0 / 1,2 / 1,4 m, và 1,4 m (cận trên của lưới) cho `W` = 1,6 m. Tức tới đích 5/5 khi `l_d` ≲ `W` − 0,2 m, và ranh giới là đường dốc lên với độ dốc xấp xỉ 1 (cứ rộng thêm 0,2 m thì `l_d` cho phép tăng thêm 0,2 m). Ranh giới rất sắc: ở mỗi `W`, ô ngay sau ô 5/5 hoặc là 0/5 (`W` = 0,6; 0,8) hoặc là một ô chuyển tiếp (1/5 ở `W` = 1,0, `l_d` = 1,0; 2/5 ở `W` = 1,2, `l_d` = 1,2; 3/5 ở `W` = 1,4, `l_d` = 1,4). Đây là kết quả đo trên 5 hành lang tuning, quan hệ `W` − 0,2 chỉ là mô tả gần đúng theo lưới 0,2 m.
+- Giải thích hình học: robot tròn bán kính 0,2 m đi theo tâm hành lang rộng `W` thì mép robot cách tường `W`/2 − 0,2 m (`W` = 0,6: 0,10 m; `W` = 1,0: 0,30 m; `W` = 1,6: 0,60 m), và đó là độ lệch ngang tối đa cho phép so với tâm. Ở góc, pure pursuit nhắm điểm cách `l_d` ở phía sau góc, nên đường tới điểm đó cắt vào phía trong góc; độ lệch lớn nhất so với tâm (`cte_max`) tăng theo `l_d` và không phụ thuộc `W` ở các lượt tới đích. Số đo `cte_max` lớn nhất trên các lượt tới đích (tuning, `phase.csv`) là 0,082 / 0,093 / 0,156 / 0,238 / 0,347 / 0,457 / 0,533 m cho `l_d` = 0,2 / 0,4 / 0,6 / 0,8 / 1,0 / 1,2 / 1,4 m, tỉ số `cte_max` / `l_d` ≈ 0,41 / 0,23 / 0,26 / 0,30 / 0,35 / 0,38 / 0,38 (hệ số c ≈ 0,3–0,4 khi `l_d` ≥ 0,6 m). Điều kiện không chạm tường: c·`l_d` < `W`/2 − 0,2. Ví dụ `W` = 1,0 m, `l_d` = 0,8 m: `cte_max` 0,238 m < 0,30 m (khoảng hở nhỏ nhất đo được 0,062 m, 5/5 tới đích); `l_d` = 1,0 m: `cte_max` 0,275–0,347 m so với 0,30 m, nên chỉ 1/5 tới đích (khoảng hở nhỏ nhất −0,014 m). Ví dụ `W` = 0,6 m, `l_d` = 0,6 m: biên chỉ 0,10 m nhưng `cte_max` ở `W` = 0,8 m, cùng `l_d`, đã là 0,156 m, vượt biên, và cả 5 lượt va chạm. Phép tính này chỉ cho biết bậc độ lớn: đường cắt thực tế còn phụ thuộc góc rẽ (60–110°) và giới hạn gia tốc của robot, và cả `cte_max` lẫn biên đều là số đo trên 5 hành lang, chưa tách riêng ảnh hưởng của góc.
+- Khi nào quan hệ này có thể sai, và kiểm thế nào: (1) ở `v_ref` khác (ví dụ 0,8 m/s), giới hạn gia tốc góc `A_W` = 6 rad/s² làm robot trễ khi vào góc, nên độ lệch ngang lớn hơn và ranh giới dịch xuống (`l_d` cho phép nhỏ hơn); kiểm bằng cách gọi `experiments.phase_map` với `v_ref` = 0,8 trong script riêng và ghi rõ đây là thí nghiệm thêm. (2) Góc gắt hơn (ví dụ 135° thay vì 60–110°) làm tăng độ lệch cắt góc nên ranh giới dịch xuống; kiểm bằng `corridor_world(..., turn_deg=(120, 150))`. (3) Bám đường A* thay vì tâm hành lang (`phase --astar`): đường A* đã chạy sát mép vùng làm phồng, nên biên thực tế nhỏ hơn `W`/2 − 0,2 và ranh giới có thể dịch xuống. Tôi chưa chạy các kiểm này (mục này không tính bonus), nên đây là giả thuyết.
+- `l_d` chọn tăng theo `W` (0,4 → 0,6 → 0,8 → 1,0 → 1,2 → 1,2 m): quy tắc `choose` ưu tiên số lượt tới đích trước, rồi thời gian TB nhỏ nhất, và trong các `l_d` tới đích 5/5, `l_d` lớn hơn đi nhanh hơn (thời gian TB tuning ở `W` = 1,6 m: 21,4 s ở `l_d` = 0,2 m so với 19,48 s ở `l_d` = 1,2 m và 19,58 s ở `l_d` = 1,4 m, vì đường cắt góc ngắn hơn), nên `choose` chọn `l_d` lớn nhất vẫn tới đích 5/5, tức đúng ô sát ranh giới. Ở `W` = 1,4 m và 1,6 m cùng chọn 1,2 m: ở `W` = 1,4 m, `l_d` = 1,4 m chỉ 3/5, còn ở `W` = 1,6 m, `l_d` = 1,4 m là 5/5 nhưng không nhanh hơn `l_d` = 1,2 m, nên 1,2 m thắng. Eval 5/5 ở cả 6 bề rộng, thời gian TB 19,19–19,63 s. Cái giá: CTE rms trung vị eval tăng theo `l_d` chọn, từ 0,027 m (`W` = 0,6, `l_d` = 0,4) lên 0,150 m (`W` = 1,4 và 1,6, `l_d` = 1,2). Chọn `l_d` sát ranh giới cho thời gian ngắn nhất nhưng khoảng hở nhỏ nhất eval ở `W` = 0,6 m chỉ 0,011 m.
+
+## 4. Giới hạn
+
+1. Chỉ là mô phỏng numpy 2D: robot tròn, không trượt bánh, không động lực học, LiDAR không nhiễu ở TN A và TN B, bản đồ biết trước. Không suy ra cho robot thật. Chỉ 5 seed tuning và 5 seed eval mỗi ô, nên chênh lệch nhỏ (ví dụ 0,12 s giữa ba planner ở `l_d` = 0,3 m) không đáng tin.
+2. Chỉ một tốc độ `v_ref` = 0,6 m/s ở cả TN A và TN B. Quan hệ `l_d` ≲ `W` − 0,2 m không được kiểm ở tốc độ khác; nhiều khả năng ranh giới dịch theo `v_ref` vì giới hạn gia tốc (`A_V` = 1,5 m/s², `A_W` = 6 rad/s²).
+3. TN B chỉ có một họ hành lang (zig-zag 4 góc 60–110°, 5 seed) và bám tâm hành lang nên chỉ đo controller, chưa đo planner. TN A chỉ có một cỡ phòng (10 × 10 m, 10 vật cản) và biên làm phồng cố định 0,05 m; kết luận "`l_d` = 0,3 m thắng" gắn với biên này, vì ở `l_d` = 1,0 m mọi va chạm đều có `min_clearance` chỉ khoảng −0,001 đến −0,018 m, tức chỉ chạm nhẹ.
+
+Thảo luận diffusion planner: planner học từ dữ liệu vẫn xuất ra một đường hoặc chuỗi waypoint cho pure pursuit bám, nên cơ chế cắt góc theo `l_d` ở TN B không đổi: `l_d` lớn vẫn cắt vào trong góc bất kể đường do ai sinh. Điều có thể đổi là thứ hạng planner ở TN A, vì đường từ diffusion không có độ cong tối thiểu bảo đảm và có thể sát vật cản hơn A* (khoảng hở nhỏ nhất của chúng khác với các số đo ở đây); cần đo lại, và điều này là suy luận chưa kiểm.
+
+## Ghi nhận hỗ trợ
+
+Dùng Claude Code (công cụ AI) để viết code TODO trong `solution.py`, chạy thí nghiệm và soạn bản nháp mục này. Dự đoán A và B được ghi bằng `run_all.py predict` trước khi chạy từng thí nghiệm. Người nộp bài cần tự kiểm lại số đo và giải thích được code khi được hỏi.
+
+## 5. So sánh hai nhánh: CTE thay đổi theo điều kiện chạy
+
+Hai nhánh chạy hai mô phỏng khác nhau (xe đạp động học trên cao tốc AV-SIM và robot vi sai 2D), nên chỉ so **hình dạng** của quan hệ CTE theo điều kiện, không so độ lớn tuyệt đối.
+
+- **AV, theo trễ τ (đo được, `delay_sweep.csv`, đường trống, seed tuning đầu tiên, 23 m/s):** CTE rms của pure pursuit gần như không đổi khi trễ tăng, 0,0233 / 0,0227 / 0,0227 m ở τ = 0 / 0,1 / 0,2 s, rồi hỏng hẳn ở τ = 0,3 s (`off_road`, CTE rms 0,443 m trên đoạn đã chạy). Stanley cùng tốc độ: 0,083 / 0,083 m ở τ = 0 / 0,1 s rồi `off_road` ở τ = 0,2 s. Trễ gần như không làm CTE xấu dần mà gây ra một **vách**: dưới ngưỡng thì CTE như lúc không trễ, vượt ngưỡng thì mất ổn định.
+- **Robot, theo khoảng nhìn trước `l_d` và bề rộng hành lang `W` (đo được, `phase.csv`, `v_ref` 0,6 m/s, bám tâm hành lang):** CTE rms trung vị của các lượt tới đích trên seed tuning tăng **liên tục** theo `l_d`: 0,012 m ở `l_d` = 0,2 m, 0,048 m ở 0,6 m, 0,114 m ở 1,0 m, 0,171 m ở 1,4 m. Ở cùng `l_d`, CTE gần như không phụ thuộc `W`. Trên seed eval, với `l_d` chọn theo từng `W`: 0,027 m (`W` = 0,6 m, `l_d` = 0,4 m) đến 0,150 m (`W` = 1,4 m, `l_d` = 1,2 m). `W` không đổi CTE mà quyết định **vị trí vách**: tới đích 5/5 khi `l_d` ≲ `W` − 0,2 m.
+- **Điểm chung và khác biệt (suy luận):** cả hai nhánh đều có vách thành công/thất bại. Ở AV, vách do lề ổn định của vòng kín bị trễ ăn hết (Stanley hỏng khi v·τ/L > π/2; pure pursuit có lề trễ khoảng 0,26 s). Ở Robot, vách là hình học: độ cắt góc c·`l_d` vượt biên `W`/2 − 0,2 m. Khác biệt nằm ở chỗ CTE trước vách: ở AV, CTE không báo trước sắp hỏng khi trễ tăng, nên phải đo theo `completed` hoặc `jerk_max_settled` (Stanley 15 m/s: 1,2 lên 5,0 m/s³ từ τ = 0,1 lên 0,2 s). Ở Robot, CTE tăng đều theo `l_d` và chính nó đẩy robot tới vách. Tất cả là mô phỏng, không suy ra cho xe hay robot thật.
