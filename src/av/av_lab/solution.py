@@ -51,7 +51,13 @@ def bicycle_step(state, steer: float, accel: float, dt: float = 0.05, wheelbase:
         New ``np.array([x, y, yaw, v])``.
     """
     # BEGIN TODO 1
-    raise NotImplementedError("TODO 1 chưa làm")
+    x, y, yaw, v = (float(q) for q in state[:4])
+    lr = wheelbase / 2.0
+    beta = math.atan(lr / wheelbase * math.tan(steer))
+    return np.array([x + v * math.cos(yaw + beta) * dt,
+                     y + v * math.sin(yaw + beta) * dt,
+                     yaw + v / lr * math.sin(beta) * dt,
+                     max(0.0, v + accel * dt)])
     # END TODO 1
 
 
@@ -61,7 +67,9 @@ def turning_radius(steer: float, wheelbase: float = WHEELBASE) -> float:
     Returns ``inf`` for ``steer == 0``; the sign follows the steering (positive = left).
     """
     # BEGIN TODO 1
-    raise NotImplementedError("TODO 1 chưa làm")
+    if abs(steer) < 1e-12:
+        return math.inf
+    return wheelbase / math.tan(steer)
     # END TODO 1
 
 
@@ -91,7 +99,42 @@ def astar(blocked, start, goal):
         List of ``(row, col)`` from start to goal (both included), or ``None`` if unreachable.
     """
     # BEGIN TODO 2
-    raise NotImplementedError("TODO 2 chưa làm")
+    b = np.asarray(blocked, bool)
+    H, W = b.shape
+    start, goal = (int(start[0]), int(start[1])), (int(goal[0]), int(goal[1]))
+    if b[start] or b[goal]:
+        return None
+    moves = [(-1, 0, 1.0), (1, 0, 1.0), (0, -1, 1.0), (0, 1, 1.0),
+             (-1, -1, math.sqrt(2)), (-1, 1, math.sqrt(2)), (1, -1, math.sqrt(2)), (1, 1, math.sqrt(2))]
+    h = lambda r, c: math.hypot(r - goal[0], c - goal[1])
+    g_cost = {start: 0.0}
+    parent = {}
+    closed = set()
+    pq = [(h(*start), 0.0, start)]
+    while pq:
+        _, g, cur = heapq.heappop(pq)
+        if cur in closed:
+            continue
+        if cur == goal:
+            path = [cur]
+            while cur in parent:
+                cur = parent[cur]
+                path.append(cur)
+            return path[::-1]
+        closed.add(cur)
+        r, c = cur
+        for dr, dc, w in moves:
+            nr, nc = r + dr, c + dc
+            if not (0 <= nr < H and 0 <= nc < W) or b[nr, nc]:
+                continue
+            if dr and dc and (b[r, nc] or b[nr, c]):   # no corner cutting
+                continue
+            ng = g + w
+            if ng < g_cost.get((nr, nc), math.inf):
+                g_cost[(nr, nc)] = ng
+                parent[(nr, nc)] = cur
+                heapq.heappush(pq, (ng + h(nr, nc), ng, (nr, nc)))
+    return None
     # END TODO 2
 
 
@@ -111,7 +154,49 @@ def plan_parking(env, margin_cells: int = 1, margin: float = 0.3, radius: float 
         ``(n, 2)`` array of ``[x, y]`` (m), or ``None``.
     """
     # BEGIN TODO 2
-    raise NotImplementedError("TODO 2 chưa làm")
+    grid = np.asarray(env.grid, bool)
+    cell = env.cell
+    sr, sc = env.cell_of(env.start[0], env.start[1])
+    gr, gc = env.cell_of(env.goal[0], env.goal[1])
+    cells = None
+    for m in range(int(margin_cells) + 1, -1, -1):          # thinner margins if the inflated grid has no path
+        blocked = inflate(grid, m)
+        blocked[sr, sc] = False
+        blocked[gr, gc] = False
+        cells = astar(blocked, (sr, sc), (gr, gc))
+        if cells is not None:
+            break
+    if cells is None:
+        return None
+    pts = np.array([[(c + 0.5) * cell, (r + 0.5) * cell] for r, c in cells], float)
+    pts[0] = env.start[:2]
+    pts[-1] = env.goal[:2]
+
+    def clear(a, b):
+        d = b - a
+        ln = float(np.hypot(*d))
+        if ln < 1e-9:
+            return True
+        hd = math.atan2(d[1], d[0])
+        nrm = np.array([-math.sin(hd), math.cos(hd)])
+        us = np.append(np.arange(0.0, ln, 0.25), ln)
+        for u in us:
+            p = a + d * (u / ln)
+            for off in (0.0, margin, -margin):
+                q = p + nrm * off
+                if not env.pose_free(q[0], q[1], hd):
+                    return False
+        return True
+
+    keep, i = [pts[0]], 0
+    while i < len(pts) - 1:
+        j = len(pts) - 1
+        while j > i + 1 and not clear(pts[i], pts[j]):
+            j -= 1
+        keep.append(pts[j])
+        i = j
+    path = fillet(np.array(keep), radius, lambda x, y, h: env.pose_free(x, y, h))
+    return resample(path, spacing)
     # END TODO 2
 
 
