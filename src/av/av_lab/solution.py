@@ -158,19 +158,6 @@ def plan_parking(env, margin_cells: int = 1, margin: float = 0.3, radius: float 
     cell = env.cell
     sr, sc = env.cell_of(env.start[0], env.start[1])
     gr, gc = env.cell_of(env.goal[0], env.goal[1])
-    cells = None
-    for m in range(int(margin_cells) + 1, -1, -1):          # thinner margins if the inflated grid has no path
-        blocked = inflate(grid, m)
-        blocked[sr, sc] = False
-        blocked[gr, gc] = False
-        cells = astar(blocked, (sr, sc), (gr, gc))
-        if cells is not None:
-            break
-    if cells is None:
-        return None
-    pts = np.array([[(c + 0.5) * cell, (r + 0.5) * cell] for r, c in cells], float)
-    pts[0] = env.start[:2]
-    pts[-1] = env.goal[:2]
 
     def clear(a, b):
         d = b - a
@@ -179,8 +166,7 @@ def plan_parking(env, margin_cells: int = 1, margin: float = 0.3, radius: float 
             return True
         hd = math.atan2(d[1], d[0])
         nrm = np.array([-math.sin(hd), math.cos(hd)])
-        us = np.append(np.arange(0.0, ln, 0.25), ln)
-        for u in us:
+        for u in np.append(np.arange(0.0, ln, 0.25), ln):
             p = a + d * (u / ln)
             for off in (0.0, margin, -margin):
                 q = p + nrm * off
@@ -188,15 +174,45 @@ def plan_parking(env, margin_cells: int = 1, margin: float = 0.3, radius: float 
                     return False
         return True
 
-    keep, i = [pts[0]], 0
-    while i < len(pts) - 1:
-        j = len(pts) - 1
-        while j > i + 1 and not clear(pts[i], pts[j]):
-            j -= 1
-        keep.append(pts[j])
-        i = j
-    path = fillet(np.array(keep), radius, lambda x, y, h: env.pose_free(x, y, h))
-    return resample(path, spacing)
+    def build(m, extra):
+        blocked = inflate(grid, m) | extra
+        blocked[sr, sc] = False
+        blocked[gr, gc] = False
+        cells = astar(blocked, (sr, sc), (gr, gc))
+        if cells is None:
+            return None
+        pts = np.array([[(c + 0.5) * cell, (r + 0.5) * cell] for r, c in cells], float)
+        pts[0] = env.start[:2]
+        pts[-1] = env.goal[:2]
+        keep, i = [pts[0]], 0
+        while i < len(pts) - 1:             # drop waypoints while the straight shortcut stays clear
+            j = len(pts) - 1
+            while j > i + 1 and not clear(pts[i], pts[j]):
+                j -= 1
+            keep.append(pts[j])
+            i = j
+        path = fillet(np.array(keep), radius, lambda x, y, h: env.pose_free(x, y, h))
+        return resample(path, spacing)
+
+    first = None
+    rr, cc = np.mgrid[0:grid.shape[0], 0:grid.shape[1]]
+    for m in range(int(margin_cells) + 1, -1, -1):   # thickest margin first, thinner if no path or no drivable path
+        extra = np.zeros_like(grid)
+        for _ in range(8):                           # replan around the spot where a test drive hit something
+            cand = build(m, extra)
+            if cand is None:
+                break
+            if first is None:
+                first = cand
+            chk = env.check_path(cand)
+            run = env.follow(cand)
+            if chk["valid"] and chk["curvature_ok"] and run["reached"] and not run["collision"]:
+                return cand
+            x, y = run["traj"][-1][:2]
+            r0, c0 = env.cell_of(x, y)
+            near = grid & ((rr - r0) ** 2 + (cc - c0) ** 2 <= 3.5 ** 2)   # obstacles the car touched: keep further away
+            extra |= inflate(near, m + 2)
+    return first
     # END TODO 2
 
 

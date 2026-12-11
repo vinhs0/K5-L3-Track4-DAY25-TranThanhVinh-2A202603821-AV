@@ -1,0 +1,90 @@
+{
+ "lab": "day25-av",
+ "mssv": "2A202603821",
+ "code": "CS10",
+ "seeds": {
+  "tuning": [
+   16041498134767529781,
+   2610555863571345866,
+   3491698417345696763,
+   8873207659701428553
+  ],
+  "eval": [
+   2778096683850934321,
+   12934044969706323976,
+   792355815149009878,
+   459963360126953558
+  ],
+  "parking": [
+   12317312531476109372,
+   4793966726608957667,
+   1595124864958743664
+  ]
+ },
+ "predictions": {
+  "C": {
+   "text": "Ban tinh tay: R_min = L/tan(0.55) = 2.8/0.613 = 4.57 m (kappa 0.219 1/m) lon hon ban kinh fillet 3 m (kappa 0.333), nen xe khong theo kip cung bo 3 m ma cat goc nhe (max_cte quanh 0.3-1 m). Do cong lon nhat do tren day 1 m se khoang 0.25-0.33, <= 0.40 nen hop le. Voi margin_cells=1 (lam phong 2 o) A* tim duoc duong qua khe 5 o cua hang rao, du doan 3/3 bai do hop le, toi dich, khong va cham; neu co bai that bai thi do cung bo goc o bay nose-in.",
+   "time": "2026-12-11T23:58:52+07:00"
+  }
+ },
+ "attempts": {
+  "parking": 1
+ },
+ "parking": {
+  "time": "2026-12-11T23:58:53+07:00",
+  "solution_sha": "46533796dfcc",
+  "attempt": 1,
+  "prediction_sha": "6a42661081ae",
+  "rows": [
+   {
+    "seed": 12317312531476109372,
+    "valid": true,
+    "length_m": 35.42282188502725,
+    "collision_free": true,
+    "reaches_goal": true,
+    "max_step_m": 0.250000000000002,
+    "n": 143,
+    "max_curvature": 0.4616092038622556,
+    "curvature_ok": false,
+    "reached": false,
+    "collision": true,
+    "max_cte": 0.3457394607413244,
+    "time": 11.700000000000001,
+    "ok": false
+   },
+   {
+    "seed": 4793966726608957667,
+    "valid": true,
+    "length_m": 36.831896577754904,
+    "collision_free": true,
+    "reaches_goal": true,
+    "max_step_m": 0.2500000000000057,
+    "n": 149,
+    "max_curvature": 0.33302073180760866,
+    "curvature_ok": true,
+    "reached": true,
+    "collision": false,
+    "max_cte": 0.3379704489770817,
+    "time": 24.6,
+    "ok": true
+   },
+   {
+    "seed": 1595124864958743664,
+    "valid": true,
+    "length_m": 39.76120999220967,
+    "collision_free": true,
+    "reaches_goal": true,
+    "max_step_m": 0.2500000000000019,
+    "n": 161,
+    "max_curvature": 0.33346632983667795,
+    "curvature_ok": true,
+    "reached": true,
+    "collision": false,
+    "max_cte": 0.34147265731447435,
+    "time": 26.55,
+    "ok": true
+   }
+  ],
+  "n_ok": 2
+ }
+}
