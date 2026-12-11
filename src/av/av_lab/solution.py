@@ -282,7 +282,23 @@ def quintic_lane_change(road, s0: float, d0: float, d_dot0: float, d1: float, v:
         dict ``t, s, d, xy (n, 2), jerk_cost`` (``sum(d'''(t)^2) * dt``) and ``coeffs`` (6,), lowest order first.
     """
     # BEGIN TODO 3
-    raise NotImplementedError("TODO 3 chưa làm")
+    T = float(T)
+    c0, c1, c2 = d0, d_dot0, 0.0
+    # d(T) = d1, d'(T) = 0, d''(T) = 0 give a 3x3 linear system for c3, c4, c5
+    A = np.array([[T ** 3, T ** 4, T ** 5],
+                  [3 * T ** 2, 4 * T ** 3, 5 * T ** 4],
+                  [6 * T, 12 * T ** 2, 20 * T ** 3]])
+    rhs = np.array([d1 - (c0 + c1 * T + c2 * T ** 2), -(c1 + 2 * c2 * T), -2 * c2])
+    c3, c4, c5 = np.linalg.solve(A, rhs)
+    coeffs = np.array([c0, c1, c2, c3, c4, c5], float)
+    n = int(round(T / dt))
+    t = np.append(np.arange(n) * dt, T) if abs(n * dt - T) > 1e-9 else np.arange(n + 1) * dt
+    d = np.polynomial.polynomial.polyval(t, coeffs)
+    jerk = 6 * c3 + 24 * c4 * t + 60 * c5 * t ** 2
+    s = s0 + v * t
+    x, y, _ = road.to_xy(s, d)
+    return {"t": t, "s": s, "d": d, "xy": np.stack([x, y], axis=1), "jerk_cost": float(np.sum(jerk ** 2) * dt),
+            "coeffs": coeffs}
     # END TODO 3
 
 
@@ -293,7 +309,12 @@ def min_duration(D: float, a_lat_max: float = 2.0, j_lat_max: float = 4.0) -> fl
     ``60 * D / T^3`` (derive them: maxima of ``d''`` and ``d'''``).
     """
     # BEGIN TODO 3
-    raise NotImplementedError("TODO 3 chưa làm")
+    D = abs(float(D))
+    if D < 1e-9:
+        return 0.0
+    t_acc = math.sqrt(10.0 / math.sqrt(3.0) * D / a_lat_max)    # from a_peak = 10 D / (sqrt(3) T^2)
+    t_jerk = (60.0 * D / j_lat_max) ** (1.0 / 3.0)               # from j_peak = 60 D / T^3
+    return max(t_acc, t_jerk)
     # END TODO 3
 
 
@@ -309,7 +330,11 @@ def pid_step(state, err: float, dt: float, kp: float, ki: float = 0.0, kd: float
         ``(u, (integral, err))``.
     """
     # BEGIN TODO 4
-    raise NotImplementedError("TODO 4 chưa làm")
+    integral, prev = state
+    integral = max(-i_limit, min(i_limit, integral + err * dt))   # anti wind-up: clamp the integral itself
+    deriv = 0.0 if prev is None else (err - prev) / dt            # 0 on the first call: no derivative kick
+    u = kp * err + ki * integral + kd * deriv
+    return max(-limit, min(limit, u)), (integral, err)
     # END TODO 4
 
 
@@ -320,7 +345,14 @@ def pure_pursuit(pose, target, wheelbase: float = WHEELBASE) -> float:
     With ``(lx, ly)`` the target in the car frame and ``l^2 = lx^2 + ly^2``: ``atan2(2 L ly, l^2)`` (0 if ``l^2 < 1e-6``).
     """
     # BEGIN TODO 5
-    raise NotImplementedError("TODO 5 chưa làm")
+    x, y, yaw = (float(q) for q in pose[:3])
+    dx, dy = float(target[0]) - x, float(target[1]) - y
+    lx = math.cos(yaw) * dx + math.sin(yaw) * dy      # target in the car frame
+    ly = -math.sin(yaw) * dx + math.cos(yaw) * dy
+    l2 = lx * lx + ly * ly
+    if l2 < 1e-6:
+        return 0.0
+    return math.atan2(2.0 * wheelbase * ly, l2)
     # END TODO 5
 
 
@@ -331,7 +363,13 @@ def stanley(pose, v: float, path_xy, path_yaw, k: float = 1.2, k_soft: float = 1
     return ``wrap(path_yaw[p] - yaw) + atan2(-k e, v + k_soft)``.
     """
     # BEGIN TODO 5
-    raise NotImplementedError("TODO 5 chưa làm")
+    x, y, yaw = (float(q) for q in pose[:3])
+    fx, fy = x + 0.5 * wheelbase * math.cos(yaw), y + 0.5 * wheelbase * math.sin(yaw)   # front axle
+    p = np.asarray(path_xy, float)
+    i = int(np.argmin((p[:, 0] - fx) ** 2 + (p[:, 1] - fy) ** 2))
+    yp = float(path_yaw[i])
+    e = -(fx - p[i, 0]) * math.sin(yp) + (fy - p[i, 1]) * math.cos(yp)   # > 0 when the axle is left of the path
+    return _wrap(yp - yaw) + math.atan2(-k * e, v + k_soft)
     # END TODO 5
 
 
@@ -363,7 +401,27 @@ class LaneKeeper:
 
     def __call__(self, obs):
         # BEGIN TODO 6
-        raise NotImplementedError("TODO 6 chưa làm")
+        dt = 0.05
+        x, y, yaw, v = (float(q) for q in obs["ego"][:4])
+        s, d, _ = (float(q) for q in obs["frenet"])
+        if self.lane_d is None:                                   # remember the lane we start in
+            self.lane_d = float(self.road.lane_d(self.road.lane_index(d)))
+        L = WHEELBASE
+        if self.law == "stanley":
+            ss = s + np.arange(-5.0, 45.0, 0.5)                   # centre of our lane around the car
+            px, py, pyaw = self.road.to_xy(ss, self.lane_d)
+            steer = stanley((x, y, yaw), max(v, 0.5), np.stack([px, py], axis=1), pyaw, k=self.k)
+            if self.ff:
+                s_f = s + 0.5 * L
+                kap = float(self.road.curvature_at(s_f))
+                steer += math.atan(L * kap / (1.0 - kap * self.lane_d))
+        else:
+            ld = max(self.ld_min, self.ld_gain * v)
+            tx, ty, _ = self.road.to_xy(s + ld, self.lane_d)
+            steer = pure_pursuit((x, y, yaw), (float(tx), float(ty)))
+        v_ref = curve_speed(self.road, s, self.v_set)
+        u, self.pid = pid_step(self.pid, v_ref - v, dt, self.kp_v, self.ki_v, limit=2.0, i_limit=5.0)
+        return float(np.clip(steer, -MAX_STEER, MAX_STEER)), float(u)
         # END TODO 6
 
 
