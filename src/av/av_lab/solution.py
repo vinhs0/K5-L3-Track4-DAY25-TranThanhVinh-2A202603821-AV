@@ -441,24 +441,90 @@ class Controller(DriverScaffold):
         self.k_lat, self.k_soft = k_lat, k_soft
         self.plan = None       # dict from quintic_lane_change while a lane change is running
         self.target = None     # lane index we are driving in / towards
+        self.src = None        # lane we are leaving during a lane change
         self.accel = 0.0
         self.cooldown = 0.0    # seconds before another lane change may start
 
     def _d_ref(self, t, lane_d):
         """Lateral reference (m) at time ``t``: the running quintic, else the target lane centre (no side effects)."""
         # BEGIN TODO 7
-        raise NotImplementedError("TODO 7 chưa làm")
+        p = self.plan
+        if p is not None:
+            tau = t - p["t0"]
+            if tau < p["T"]:
+                return float(np.polynomial.polynomial.polyval(tau, p["coeffs"]))
+            return float(self.road.lane_d(self.target))     # plan finished: sit on the lane centre
+        return float(lane_d)
         # END TODO 7
 
     def _decide(self, obs, s, d, v, acts):
         """Pick the target lane; start a quintic plan when it changes."""
         # BEGIN TODO 7
-        raise NotImplementedError("TODO 7 chưa làm")
+        t, dt = obs["t"], 0.05
+        road = self.road
+        dpsi = float(obs["frenet"][2])
+        if self.target is None:                               # first call: the lane we start in
+            self.target = int(road.lane_index(d))
+        if self.plan is not None and t - self.plan["t0"] >= self.plan["T"]:
+            self.plan = None
+            self.cooldown = max(self.cooldown, 2.0)
+        self.cooldown = max(0.0, self.cooldown - dt)
+        if self.plan is not None or self.cooldown > 0.0:
+            return
+        cur_d = float(road.lane_d(self.target))
+        new = None
+        if self.blocked_ahead(cur_d, s, v, acts):             # a slower car blocks us: pick the best safe neighbour lane
+            best = -1.0
+            for lane in (self.target - 1, self.target + 1):
+                if not 0 <= lane < road.lanes or not self.lane_is_safe(lane, s, d, v, acts):
+                    continue
+                lead = self.lead_gap(float(road.lane_d(lane)), s, acts)
+                free_speed = 99.0 if lead is None else lead[1]    # speed we could keep behind the car ahead
+                lead_now = self.lead_gap(cur_d, s, acts)
+                if free_speed > lead_now[1] + 1.0 and free_speed > best:
+                    best, new = free_speed, lane
+        elif self.target > 0:                                  # right lane free again: keep right
+            right = self.target - 1
+            lead = self.lead_gap(float(road.lane_d(right)), s, acts)
+            if (lead is None or (lead[0] > 60.0 and lead[1] > v - 1.0)) and self.lane_is_safe(right, s, d, v, acts):
+                new = right
+        if new is None:
+            return
+        d1 = float(road.lane_d(new))
+        T = max(self.t_lc, min_duration(d1 - d, 2.0, 4.0))
+        self.plan = quintic_lane_change(road, s, d, v * math.sin(dpsi), d1, v, T)
+        self.plan["t0"], self.plan["T"] = t, T
+        self.src, self.target = self.target, new
         # END TODO 7
 
     def __call__(self, obs):
         # BEGIN TODO 7
-        raise NotImplementedError("TODO 7 chưa làm")
+        dt = 0.05
+        t = obs["t"]
+        x, y, yaw, v = (float(q) for q in obs["ego"][:4])
+        s, d, dpsi = (float(q) for q in obs["frenet"])
+        road = self.road
+        acts = self.perceive(obs)
+        self._decide(obs, s, d, v, acts)
+        lane_d = float(road.lane_d(self.target))
+        # lateral reference and its slope (path heading relative to the road)
+        d_ref = self._d_ref(t, lane_d)
+        if self.plan is not None and t - self.plan["t0"] < self.plan["T"]:
+            c = self.plan["coeffs"]
+            tau = t - self.plan["t0"]
+            d_dot = float(np.polynomial.polynomial.polyval(tau, np.polynomial.polynomial.polyder(c)))
+        else:
+            d_dot = 0.0
+        # Stanley on the planned d, measured at the front axle, plus curvature feed-forward
+        d_front = d + 0.5 * WHEELBASE * math.sin(dpsi)
+        e = d_front - d_ref
+        psi_ref = math.atan2(d_dot, max(v, 1.0))
+        kap = float(road.curvature_at(s + 0.5 * WHEELBASE))
+        steer = (psi_ref - dpsi) + math.atan2(-self.k_lat * e, v + self.k_soft) + math.atan(WHEELBASE * kap / (1.0 - kap * d_ref))
+        steer = float(np.clip(steer, -MAX_STEER, MAX_STEER))
+        lanes = [lane_d] + ([float(road.lane_d(self.src))] if self.plan is not None else [])
+        self.accel = self.speed_command(s, d, v, lanes, acts, self.accel, dt)
+        return steer, float(self.accel), {"target_lane": self.target, "d_ref": d_ref}
         # END TODO 7
 
 
