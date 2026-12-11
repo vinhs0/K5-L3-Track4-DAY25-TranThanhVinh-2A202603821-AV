@@ -437,12 +437,14 @@ class Controller(DriverScaffold):
 
     def __init__(self, road, v_set: float = 23.0, t_lc: float = 4.5, k_lat: float = 1.5, k_soft: float = 2.0,
                  **scaffold_kw):
+        self.accel_alpha = float(scaffold_kw.pop("accel_alpha", 0.15))   # smoothing of the acceleration command
         super().__init__(road, v_set, t_lc, **scaffold_kw)   # e.g. j_brake, j_up
         self.k_lat, self.k_soft = k_lat, k_soft
         self.plan = None       # dict from quintic_lane_change while a lane change is running
         self.target = None     # lane index we are driving in / towards
         self.src = None        # lane we are leaving during a lane change
         self.accel = 0.0
+        self.accel_out = 0.0   # filtered acceleration actually commanded
         self.cooldown = 0.0    # seconds before another lane change may start
 
     def _d_ref(self, t, lane_d):
@@ -462,7 +464,7 @@ class Controller(DriverScaffold):
         # BEGIN TODO 7
         t, dt = obs["t"], 0.05
         road = self.road
-        dpsi = float(obs["frenet"][2])
+        dpsi = _wrap(float(obs["ego"][2]) - float(self.road.at(s)[2]))   # heading vs the interpolated road yaw
         if self.target is None:                               # first call: the lane we start in
             self.target = int(road.lane_index(d))
         if self.plan is not None and t - self.plan["t0"] >= self.plan["T"]:
@@ -502,8 +504,9 @@ class Controller(DriverScaffold):
         dt = 0.05
         t = obs["t"]
         x, y, yaw, v = (float(q) for q in obs["ego"][:4])
-        s, d, dpsi = (float(q) for q in obs["frenet"])
+        s, d, _ = (float(q) for q in obs["frenet"])
         road = self.road
+        dpsi = _wrap(yaw - float(road.at(s)[2]))   # the frenet d_psi uses the nearest 1 m sample: jumps in a bend
         acts = self.perceive(obs)
         self._decide(obs, s, d, v, acts)
         lane_d = float(road.lane_d(self.target))
@@ -524,7 +527,9 @@ class Controller(DriverScaffold):
         steer = float(np.clip(steer, -MAX_STEER, MAX_STEER))
         lanes = [lane_d] + ([float(road.lane_d(self.src))] if self.plan is not None else [])
         self.accel = self.speed_command(s, d, v, lanes, acts, self.accel, dt)
-        return steer, float(self.accel), {"target_lane": self.target, "d_ref": d_ref}
+        # the perceived lead car is noisy: a first-order filter keeps its jitter out of the jerk
+        self.accel_out += self.accel_alpha * (self.accel - self.accel_out)
+        return steer, float(self.accel_out), {"target_lane": self.target, "d_ref": d_ref}
         # END TODO 7
 
 

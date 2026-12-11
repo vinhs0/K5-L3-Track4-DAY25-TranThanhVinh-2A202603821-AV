@@ -29,6 +29,10 @@
   "A": {
    "text": "Mình đoán Stanley hỏng trước, ở 30 m/s, trễ 0,2 s (v·τ = 6 m). Cơ chế: số hạng heading của Stanley có hệ số 1, nên vòng heading ψ' = (v/L)δ có băng thông v/L = 10,7 rad/s ở 30 m/s; vòng bậc nhất với trễ τ mất ổn định khi (v/L)τ > π/2, tức τ_crit = 1,57 L/v = 0,29 s (15 m/s), 0,19 s (23 m/s), 0,15 s (30 m/s), và còn thấp hơn vì có thêm vòng CTE. Pure pursuit có l_d = max(4; 0,5 v) = 7,5 / 11,5 / 15 m nên l_d/v = 0,5 s ở cả ba tốc độ: ω_n = √2 v/l_d = 2,8 rad/s, ζ ≈ 0,7, lề trễ ≈ 0,27 s không phụ thuộc tốc độ. Vậy trễ 0,1 s cả hai luật hoàn thành mọi tốc độ (CTE rms vài cm đến dm); trễ 0,2 s Stanley hỏng ở 30 m/s và có thể ở 23 m/s, pure pursuit vẫn hoàn thành nhưng dao động nhiều hơn; trễ 0,3 s cả hai đều hỏng ở mọi tốc độ (lề 0,27 s của pure pursuit bị vượt).",
    "time": "2026-12-12T00:06:05+07:00"
+  },
+  "B": {
+   "text": "Mình đoán tune ở trễ 0,1 s cho cả 9 cặp (k_lat, k_soft) đều hoàn thành 4/4 seed tuning, và cặp được chọn (ít hỏng, rồi CTE rms trung vị nhỏ nhất) sẽ là cặp cứng về cross-track (k_lat lớn 1,5-2,5, k_soft nhỏ 1-2), vì CTE tính theo tâm làn gần nhất nên chủ yếu do đổi làn và độ cong. Ở trễ 0 controller hoàn thành 4/4 eval và đạt CTE rms ≤ 0,30 m, gia tốc ngang ≤ 3,0 m/s². Ở trễ 0,2 s tham số chọn ở 0,1 s sẽ KHÔNG còn tốt: vòng heading của Stanley mất ổn định khi (v/L)τ > π/2, ở v ≈ 20-23 m/s thì τ_crit ≈ 1,57·2,8/22 ≈ 0,2 s (và k_lat lớn làm lề nhỏ hơn nữa), nên đoán nhiều seed hỏng (off_road do dao động tăng dần) ở 0,2 s và hỏng cả 4/4 ở 0,3 s (v·τ ≈ 6,6-7 m ở 22 m/s).",
+   "time": "2026-12-12T00:07:26+07:00"
   }
  },
  "attempts": {
